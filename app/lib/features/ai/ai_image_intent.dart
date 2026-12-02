@@ -3,6 +3,32 @@ import 'ai_client.dart';
 import 'ai_exception.dart';
 import 'nl_edit.dart';
 
+/// 同一段对话中持续生效的图片上下文。
+///
+/// 图片只显示在第一轮用户消息里，但模型在后续追问时仍需再次看到它。
+/// 没有新附图时复用上一次成功发送的图片；用户换了图片则替换上下文。
+class AiConversationImageContext {
+  List<AiImageAttachment> _active = const <AiImageAttachment>[];
+
+  List<AiImageAttachment> get active =>
+      List<AiImageAttachment>.unmodifiable(_active);
+
+  List<AiImageAttachment> imagesForTurn({
+    required List<AiImageAttachment> pending,
+  }) =>
+      List<AiImageAttachment>.unmodifiable(
+        pending.isNotEmpty ? pending : _active,
+      );
+
+  void remember(List<AiImageAttachment> images) {
+    if (images.isEmpty) return;
+    _active = List<AiImageAttachment>.unmodifiable(images);
+  }
+
+  void clear() {
+    _active = const <AiImageAttachment>[];
+  }
+}
 /// 图片改课表的结果：除了方案，还带回用于下一轮历史的用户文本。
 class AiImageIntentResult {
   final NlEditTurn turn;

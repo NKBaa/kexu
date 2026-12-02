@@ -113,6 +113,8 @@ class _AiEditPageState extends ConsumerState<AiEditPage> {
 
   /// 待发送图片：给语言模型看；没有语言模型时先由识图模型转述。
   final List<AiImageAttachment> _images = <AiImageAttachment>[];
+  final AiConversationImageContext _imageContext =
+      AiConversationImageContext();
   static const int _maxImages = 4;
   String _busyText = '正在理解你的指令…';
 
@@ -180,9 +182,10 @@ class _AiEditPageState extends ConsumerState<AiEditPage> {
   Future<void> _submit(String instruction) async {
     if (_busy || _applying) return;
 
-    final images = List<AiImageAttachment>.of(_images);
+    final pendingImages = List<AiImageAttachment>.of(_images);
+    final images = _imageContext.imagesForTurn(pending: pendingImages);
     var text = instruction.trim();
-    if (text.isEmpty && images.isEmpty) {
+    if (text.isEmpty && pendingImages.isEmpty) {
       _addError('请先描述要改的课表或要添加的日程，例如「把明天的课挪到下周」。');
       return;
     }
@@ -216,7 +219,7 @@ class _AiEditPageState extends ConsumerState<AiEditPage> {
     // 上一轮模式；一旦出现明确的课表关键词，仍可随时切回课表编辑。
     final hasScheduleIntent = _looksLikeSchedule(text);
     final hasTimetableIntent = _looksLikeTimetable(text);
-    final wantsSchedule = images.isEmpty &&
+    final wantsSchedule = pendingImages.isEmpty &&
         !hasTimetableIntent &&
         (hasScheduleIntent ||
             (!hasScheduleIntent && _lastMode == _AiMode.schedule));
@@ -234,12 +237,14 @@ class _AiEditPageState extends ConsumerState<AiEditPage> {
     setState(() {
       _busy = true;
       _lastMode = _AiMode.timetable;
-      _busyText = images.isEmpty
-          ? '正在理解你的指令…'
-          : textConfigured
+      _busyText = pendingImages.isNotEmpty
+          ? textConfigured
               ? '语言模型正在看图片…'
-              : '识图模型正在转述图片…';
-      _entries.add(_ChatEntry.user(text, images: images));
+              : '识图模型正在转述图片…'
+          : images.isNotEmpty
+              ? '正在结合图片上下文修改课表…'
+              : '正在理解你的指令…';
+      _entries.add(_ChatEntry.user(text, images: pendingImages));
       _inputCtrl.clear();
       _images.clear();
     });
@@ -262,6 +267,7 @@ class _AiEditPageState extends ConsumerState<AiEditPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
+        _imageContext.remember(pendingImages);
         // 历史用「用户原话 + 模型原始输出」：下一轮模型才能衔接上一轮的反问。
         _history
           ..add(AiChatMessage.user(result.historyText))
@@ -419,6 +425,7 @@ class _AiEditPageState extends ConsumerState<AiEditPage> {
       _entries.clear();
       _history.clear();
       _scheduleHistory.clear();
+      _imageContext.clear();
       _lastMode = null;
       _inputCtrl.clear();
       _images.clear();

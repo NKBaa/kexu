@@ -94,6 +94,89 @@ void main() {
     expect(result.historyText, '按图片改课表');
   });
 
+  test('图片上下文会跨文字追问继续发送给模型', () async {
+    final requests = <http.Request>[];
+    var responseIndex = 0;
+    final text = AiClient(
+      config: const AiModelConfig(
+        baseUrl: 'https://api.example.com/v1',
+        model: 'multimodal-text',
+      ),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        responseIndex++;
+        return responseIndex == 1
+            ? _chat('{"summary":"","ask":"要补哪一节？","options":[],"ops":[]}')
+            : _chat('{"summary":"补上实验课","ops":[]}');
+      }),
+    );
+    final vision = AiClient(
+      config: const AiModelConfig(
+        baseUrl: 'https://api.example.com/v1',
+        model: 'vision',
+      ),
+      httpClient: MockClient((_) async => _chat('不应调用识图模型')),
+    );
+    final service = AiImageIntentService();
+    final context = AiConversationImageContext();
+    final image = _image();
+
+    final first = await service.plan(
+      instruction: '根据这张图片帮我调整课表',
+      current: _seed(),
+      images: [image],
+      history: const [],
+      textClient: text,
+      visionClient: vision,
+      textConfigured: true,
+      visionConfigured: true,
+    );
+    context.remember([image]);
+
+    await service.plan(
+      instruction: '补上图片里周四上午第一节和第二节的实验课',
+      current: _seed(),
+      images: context.imagesForTurn(pending: const []),
+      history: [
+        AiChatMessage.user(first.historyText),
+        AiChatMessage.assistant(first.turn.rawOutput),
+      ],
+      textClient: text,
+      visionClient: vision,
+      textConfigured: true,
+      visionConfigured: true,
+    );
+
+    expect(requests, hasLength(2));
+    final secondBody =
+        jsonDecode(utf8.decode(requests[1].bodyBytes)) as Map<String, dynamic>;
+    final secondMessages = secondBody['messages'] as List;
+    expect(
+      secondMessages.map((message) => (message as Map)['role']),
+      ['system', 'user', 'assistant', 'user'],
+    );
+    final currentContent = (secondMessages.last as Map)['content'] as List;
+    expect(currentContent.any((part) => part['type'] == 'image_url'), isTrue);
+    expect(currentContent.first['text'], contains('补上图片里周四'));
+  });
+
+  test('新图片会替换对话图片上下文，清空后不再携带', () {
+    final context = AiConversationImageContext();
+    final first = _image();
+    final second = AiImageAttachment(
+      bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x02]),
+      mimeType: 'jpg',
+    );
+
+    context.remember([first]);
+    expect(context.imagesForTurn(pending: const []), [first]);
+    expect(context.imagesForTurn(pending: [second]), [second]);
+
+    context.remember([second]);
+    expect(context.active, [second]);
+    context.clear();
+    expect(context.imagesForTurn(pending: const []), isEmpty);
+  });
   test('没有语言模型时由识图模型转述，再用转述生成方案', () async {
     final requests = <http.Request>[];
     var index = 0;
