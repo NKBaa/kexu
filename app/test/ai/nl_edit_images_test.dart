@@ -125,4 +125,56 @@ void main() {
     expect(messages, hasLength(2));
     expect((messages[1] as Map)['content'], isA<String>());
   });
+  test('带图片的残缺 JSON 自动修复时仍会重新携带图片', () async {
+    final requests = <http.Request>[];
+    var index = 0;
+    final client = AiClient(
+      config: const AiModelConfig(
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'k',
+        model: 'vision-language-model',
+      ),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        index++;
+        final content = index == 1
+            ? '{"summary":"调整高等数学","ops":['
+            : '{"summary":"调整高等数学","ops":[{"kind":"updateSession",'
+                '"courseName":"高等数学","args":{"match":{"dayOfWeek":1,'
+                '"startPeriod":1},"patch":{"dayOfWeek":4,"startPeriod":1,'
+                '"endPeriod":2}}}]}';
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': content},
+              },
+            ],
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    final turn = await NlEditService(client: client).planTurn(
+      '补上图片里周四第 1-2 节的实验课',
+      current: _seed(),
+      images: [
+        AiImageAttachment(
+          bytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x00, 0x01]),
+          mimeType: 'jpg',
+        ),
+      ],
+    );
+
+    expect(requests, hasLength(2));
+    expect(turn.plan.ops, hasLength(1));
+    final body =
+        jsonDecode(utf8.decode(requests[1].bodyBytes)) as Map<String, dynamic>;
+    final messages = body['messages'] as List;
+    final currentContent = (messages.last as Map)['content'] as List;
+    expect(currentContent.any((part) => part['type'] == 'image_url'), isTrue);
+    expect(currentContent.first['text'], contains('保持同一个用户意图'));
+  });
 }

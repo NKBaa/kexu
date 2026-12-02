@@ -67,8 +67,9 @@ class NlEditService {
       current: current,
       now: nowContext,
       history: history,
+      hasImages: images.isNotEmpty,
     );
-    final raw = images.isEmpty
+    var raw = images.isEmpty
         ? await _client.chatMessages(
             [...history, AiChatMessage.user(prompt)],
             system: aiSystemPrompt,
@@ -79,8 +80,51 @@ class NlEditService {
             system: aiSystemPrompt,
             history: history,
           );
+
+    AiEditPlan plan;
+    try {
+      plan = parseModelOutput(raw);
+    } on AiException catch (error) {
+      if (error.kind != AiErrorKind.parse) rethrow;
+
+      // 兼容部分模型偶发输出残缺 JSON 的情况：把原回答和当前指令一起交回模型，
+      // 要求它保持意图不变，只修复成可解析结构。最多重试一次，避免无限循环。
+      final repairPrompt = '''
+你刚才的回答无法被课表应用解析。请保持同一个用户意图，修正为严格 JSON。
+用户当前指令：
+$text
+
+只允许输出符合系统约定的 JSON，不要解释，不要 markdown 代码块。
+''';
+      final repairHistory = <AiChatMessage>[
+        ...history,
+        AiChatMessage.user(prompt),
+        AiChatMessage.assistant(raw),
+      ];
+      raw = images.isEmpty
+          ? await _client.chatMessages(
+              [...repairHistory, AiChatMessage.user(repairPrompt)],
+              system: aiSystemPrompt,
+            )
+          : await _client.chatWithImages(
+              images: images,
+              prompt: repairPrompt,
+              system: aiSystemPrompt,
+              history: repairHistory,
+            );
+      try {
+        plan = parseModelOutput(raw);
+      } on AiException catch (retryError) {
+        if (retryError.kind != AiErrorKind.parse) rethrow;
+        throw AiException.parse(
+          '模型连续两次没有返回可解析的操作方案，请重试或换一个模型。',
+          rawOutput: raw,
+        );
+      }
+    }
+
     return NlEditTurn(
-      plan: _normalizeCourseNames(parseModelOutput(raw), current),
+      plan: _normalizeCourseNames(plan, current),
       rawOutput: raw,
       instruction: text,
     );

@@ -672,6 +672,41 @@ void main() {
       expect(prompt, contains('第1节 08:00-08:45'));
     });
   });
+  test('模型首次返回残缺 JSON 时自动修复一次并保持原意图', () async {
+    final requests = <http.Request>[];
+    var index = 0;
+    final client = AiClient(
+      config: const AiModelConfig(
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'k',
+        model: 'm',
+      ),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        index++;
+        return index == 1
+            ? _chatResponse('{"summary":"删除高数","ops":[')
+            : _chatResponse(
+                '{"summary":"删除高等数学","ops":['
+                '{"kind":"deleteCourse","courseName":"高等数学"}]}',
+              );
+      }),
+    );
+
+    final turn = await NlEditService(client: client).planTurn(
+      '删除高数',
+      current: sampleTimetable(),
+    );
+
+    expect(requests, hasLength(2));
+    expect(turn.plan.ops.single.kind, AiOpKind.deleteCourse);
+    expect(turn.plan.ops.single.courseName, '高等数学');
+    final body =
+        jsonDecode(utf8.decode(requests[1].bodyBytes)) as Map<String, dynamic>;
+    final messages = body['messages'] as List;
+    expect((messages.last as Map)['content'], contains('保持同一个用户意图'));
+    expect((messages.last as Map)['content'], contains('删除高数'));
+  });
 }
 
 /// 构造一个 OpenAI 兼容的 Chat Completions 响应。

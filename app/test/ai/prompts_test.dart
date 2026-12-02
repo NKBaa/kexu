@@ -347,4 +347,24 @@ void main() {
       expect(p, contains('整体推迟 10 分钟'));
     });
   });
+  test('图片多轮追问要求解析指代并直接补全意图', () {
+    final p = buildNlEditPrompt(
+      instruction: '补上图片里周四上午第一节和第二节的实验课',
+      current: twoCourseTimetable(),
+      history: const [
+        AiChatMessage.user('根据这张图片帮我调整课表'),
+        AiChatMessage.assistant('{"ask":"你想调整哪门课？","ops":[]}'),
+      ],
+      hasImages: true,
+    );
+    expect(p, contains('先判断用户是在执行修改、补充信息、纠正上一方案'));
+    expect(p, contains('图片中的课程信息同样是有效依据'));
+    expect(p, isNot(contains('这是唯一可依据的数据')));
+    expect(p, contains('即使它不在当前课表里，也应使用 addCourse'));
+    expect(p, contains('图片与对话历史属于同一任务'));
+    expect(p, contains('「补上/漏了/加进去」表示新增'));
+    expect(p, contains('课程完全不在当前课表时用 addCourse'));
+    expect(p, contains('课程已存在但缺少某个时段时用 addSession'));
+    expect(p, contains('不要再次要求上传图片'));
+  });
 }
